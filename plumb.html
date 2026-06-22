@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plumb — GeoJSON &amp; KML validator</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#11151a; --ink-2:#171c23; --ink-3:#1e242d; --line:#2b333d;
+    --paper:#e9ece8; --muted:#8a95a1; --muted-2:#5e6975;
+    --signal:#ff6a2b; --ok:#46c05a; --warn:#e0a93b; --err:#f0564b;
+    --pt:#ff6a2b; --ln:#3aa0ff; --pg:#2fd0a8;
+    --sans:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:var(--sans); color:var(--paper);
+    background:var(--ink); display:flex; flex-direction:column; overflow:hidden;
+  }
+  /* ---- header ---- */
+  header{
+    display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+    padding:12px 18px; border-bottom:1px solid var(--line); background:var(--ink-2);
+  }
+  .wordmark{display:flex; align-items:baseline; gap:10px}
+  .wordmark .dot{width:9px; height:9px; border-radius:50%; background:var(--signal);
+    align-self:center; box-shadow:0 0 0 3px rgba(255,106,43,.18)}
+  .wordmark b{font-family:var(--mono); font-weight:600; letter-spacing:.22em;
+    font-size:16px; text-transform:uppercase}
+  .wordmark span{font-family:var(--mono); font-size:11px; color:var(--muted);
+    letter-spacing:.04em}
+  .actions{display:flex; gap:8px; margin-left:auto; flex-wrap:wrap}
+  button{
+    font-family:var(--mono); font-size:12px; letter-spacing:.03em;
+    color:var(--paper); background:var(--ink-3); border:1px solid var(--line);
+    padding:8px 12px; border-radius:7px; cursor:pointer; transition:border-color .15s,background .15s;
+  }
+  button:hover{border-color:var(--muted-2)}
+  button:focus-visible{outline:2px solid var(--signal); outline-offset:2px}
+  button.primary{background:var(--signal); border-color:var(--signal); color:#1a0d05; font-weight:600}
+  button.primary:hover{filter:brightness(1.06)}
+  button.ghost{background:transparent}
+  /* ---- layout ---- */
+  main{flex:1; display:grid; grid-template-columns:380px 1fr; min-height:0}
+  #panel{
+    border-right:1px solid var(--line); background:var(--ink);
+    overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:12px;
+  }
+  #map{height:100%; width:100%; background:#0b0e12}
+  .leaflet-container{background:#0b0e12}
+  /* ---- cards ---- */
+  .card{border:1px solid var(--line); border-radius:10px; background:var(--ink-2); overflow:hidden}
+  .eyebrow{font-family:var(--mono); font-size:10px; letter-spacing:.18em; text-transform:uppercase;
+    color:var(--muted); padding:10px 12px 0}
+  .card .body{padding:10px 12px 12px}
+  /* dropzone */
+  #drop{
+    border:1.5px dashed var(--line); border-radius:10px; padding:26px 16px; text-align:center;
+    color:var(--muted); transition:border-color .15s,background .15s; cursor:pointer;
+  }
+  #drop.hot{border-color:var(--signal); background:rgba(255,106,43,.06); color:var(--paper)}
+  #drop strong{display:block; color:var(--paper); font-size:14px; margin-bottom:4px}
+  #drop em{font-style:normal; font-family:var(--mono); font-size:11px}
+  /* file header */
+  .fileline{display:flex; align-items:center; gap:10px; padding:10px 12px}
+  .fileline .name{font-family:var(--mono); font-size:13px; word-break:break-all; line-height:1.3}
+  .fileline .meta{font-family:var(--mono); font-size:10.5px; color:var(--muted)}
+  .badge{font-family:var(--mono); font-size:10px; letter-spacing:.08em; padding:3px 7px;
+    border-radius:5px; border:1px solid var(--line); color:var(--muted); white-space:nowrap}
+  .badge.geojson{color:var(--pg); border-color:rgba(47,208,168,.4)}
+  .badge.kml{color:var(--ln); border-color:rgba(58,160,255,.4)}
+  .badge.shp{color:var(--warn); border-color:rgba(224,169,59,.4)}
+  .filebtns{margin-left:auto; display:flex; gap:6px}
+  .filebtns button{padding:6px 9px}
+  /* verdict */
+  .verdict{display:flex; align-items:center; gap:12px; padding:14px 14px}
+  .verdict .lamp{width:13px; height:13px; border-radius:50%; background:var(--muted-2); flex:none}
+  .verdict .label{font-family:var(--mono); font-weight:600; letter-spacing:.1em; font-size:17px}
+  .verdict .sub{font-family:var(--mono); font-size:11px; color:var(--muted); margin-top:2px}
+  .verdict.ok .lamp{background:var(--ok); box-shadow:0 0 12px rgba(70,192,90,.5)}
+  .verdict.ok .label{color:var(--ok)}
+  .verdict.warn .lamp{background:var(--warn); box-shadow:0 0 12px rgba(224,169,59,.5)}
+  .verdict.warn .label{color:var(--warn)}
+  .verdict.err .lamp{background:var(--err); box-shadow:0 0 12px rgba(240,86,75,.5)}
+  .verdict.err .label{color:var(--err)}
+  /* readout grid */
+  .readout{display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--line)}
+  .readout .cell{background:var(--ink-2); padding:9px 12px}
+  .readout .k{font-family:var(--mono); font-size:9.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
+  .readout .v{font-family:var(--mono); font-size:13px; margin-top:3px; color:var(--paper)}
+  .readout .cell.wide{grid-column:1 / -1}
+  /* geometry breakdown */
+  .geomrow{display:flex; align-items:center; gap:9px; padding:5px 0; font-family:var(--mono); font-size:12px}
+  .geomrow .swatch{width:11px; height:11px; border-radius:3px; flex:none}
+  .geomrow .gcount{margin-left:auto; color:var(--muted)}
+  /* log */
+  .log{font-family:var(--mono); font-size:11.5px; line-height:1.5; max-height:240px; overflow-y:auto}
+  .log .item{display:flex; gap:8px; padding:6px 12px; border-top:1px solid var(--line)}
+  .log .item:first-child{border-top:0}
+  .log .tag{flex:none; font-weight:600; width:54px}
+  .log .err .tag{color:var(--err)} .log .warn .tag{color:var(--warn)} .log .info .tag{color:var(--ln)}
+  .log .msg{color:var(--paper)} .log .path{color:var(--muted); word-break:break-all}
+  .log .clean{padding:12px; color:var(--muted); text-align:center}
+  /* feature list */
+  .feats{max-height:260px; overflow-y:auto}
+  .feat{display:flex; align-items:center; gap:9px; padding:7px 12px; border-top:1px solid var(--line);
+    cursor:pointer; font-family:var(--mono); font-size:11.5px}
+  .feat:first-child{border-top:0}
+  .feat:hover{background:var(--ink-3)}
+  .feat .swatch{width:9px; height:9px; border-radius:2px; flex:none}
+  .feat .idx{color:var(--muted-2); width:30px; flex:none}
+  .feat .ftype{color:var(--muted)}
+  .feat .fname{color:var(--paper); margin-left:auto; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .more{padding:8px 12px; font-family:var(--mono); font-size:11px; color:var(--muted); text-align:center}
+  /* legend on map */
+  .legend{font-family:var(--mono); font-size:11px; line-height:1.7; padding:8px 11px;
+    background:rgba(17,21,26,.88); border:1px solid var(--line); border-radius:8px; color:var(--paper)}
+  .legend .row{display:flex; align-items:center; gap:8px}
+  .legend .swatch{width:10px; height:10px; border-radius:2px}
+  .leaflet-control-attribution{font-size:9px !important}
+  .grat-lbl{font-family:var(--mono); font-size:9px; color:var(--muted); white-space:nowrap;
+    text-shadow:0 0 3px #000,0 0 2px #000; pointer-events:none; margin:2px 0 0 4px}
+  .leaflet-control-layers-toggle,
+  .leaflet-retina .leaflet-control-layers-toggle{
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linejoin='round'%3E%3Cpolygon points='12 3 21 8 12 13 3 8'/%3E%3Cpolyline points='3 13 12 18 21 13'/%3E%3C/svg%3E");
+    background-size:20px 20px; background-position:50% 50%; width:34px; height:34px}
+  /* popups */
+  .leaflet-popup-content-wrapper{background:var(--ink-2); color:var(--paper); border:1px solid var(--line); border-radius:8px}
+  .leaflet-popup-tip{background:var(--ink-2); border:1px solid var(--line)}
+  .leaflet-popup-content{margin:10px 12px; font-family:var(--mono); font-size:11.5px; line-height:1.5}
+  .popup-h{font-weight:600; color:var(--signal); margin-bottom:5px; letter-spacing:.04em}
+  .popup-kv{display:grid; grid-template-columns:auto 1fr; gap:2px 8px}
+  .popup-kv .pk{color:var(--muted)} .popup-kv .pv{color:var(--paper); word-break:break-word}
+  .empty{color:var(--muted); font-family:var(--mono); font-size:12px; text-align:center; padding:20px 0}
+  @media (max-width:860px){
+    main{grid-template-columns:1fr; grid-template-rows:auto 50vh}
+    #panel{border-right:0; border-bottom:1px solid var(--line); max-height:46vh}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wordmark"><span class="dot"></span><b>Plumb</b><span>GeoJSON / KML validator · runs locally</span></div>
+  <div class="actions">
+    <button class="primary" id="btn-open">Load file</button>
+    <button class="ghost" id="btn-geojson">Sample GeoJSON</button>
+    <button class="ghost" id="btn-kml">Sample KML</button>
+  </div>
+  <input type="file" id="file" multiple accept=".geojson,.json,.kml,.xml,.shp,.shx,.dbf,.prj,.cpg,.zip,application/geo+json,application/vnd.google-earth.kml+xml" hidden>
+</header>
+
+<main>
+  <aside id="panel">
+    <div id="drop">
+      <strong>Drop a GeoJSON, KML, or shapefile set here</strong>
+      <em>shapefile = the .shp, .dbf &amp; .prj together (or a .zip) · click to browse · nothing leaves your machine</em>
+    </div>
+  </aside>
+  <div id="map"></div>
+</main>
+
+<script>
+"use strict";
+
+/* --- Load Leaflet with CDN fallback, then start the app. ---
+   A wrong/blocked CDN was previously causing "L is not defined". */
+(function bootstrap(){
+  const CDNS = [
+    "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js",
+    "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+  ];
+  let i = 0;
+  (function tryLoad(){
+    if(window.L){ initPlumb(); return; }
+    if(i >= CDNS.length){ showLoadError(); return; }
+    const s = document.createElement("script");
+    s.src = CDNS[i++];
+    s.onload  = () => { window.L ? initPlumb() : tryLoad(); };
+    s.onerror = tryLoad;
+    document.head.appendChild(s);
+  })();
+  function showLoadError(){
+    document.getElementById("panel").innerHTML =
+      '<div class="card"><div class="body" style="color:var(--err);font-family:var(--mono);font-size:12px;line-height:1.7">'
+      + 'Could not load the Leaflet map library from any CDN.<br><br>'
+      + 'The map needs an internet connection the first time it is opened. '
+      + 'Check your connection (or any network / proxy / firewall settings) and reload.</div></div>';
+  }
+})();
+
+function initPlumb(){
+"use strict";
+
+/* ============================================================
+   Plumb — a local GeoJSON / KML validator + viewer.
+   No data leaves the browser. Only the basemap tiles and the
+   Leaflet library are fetched over the network.
+   ============================================================ */
+
+const GEOM_TYPES = ["Point","MultiPoint","LineString","MultiLineString","Polygon","MultiPolygon","GeometryCollection"];
+const STYLE = {
+  Point:{c:getCSS("--pt")}, MultiPoint:{c:getCSS("--pt")},
+  LineString:{c:getCSS("--ln")}, MultiLineString:{c:getCSS("--ln")},
+  Polygon:{c:getCSS("--pg")}, MultiPolygon:{c:getCSS("--pg")},
+};
+function getCSS(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
+
+/* ---------- map setup ---------- */
+const carto = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+  {attribution:'&copy; OpenStreetMap, &copy; CARTO', maxZoom:20, subdomains:"abcd"});
+const cartoLight = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+  {attribution:'&copy; OpenStreetMap, &copy; CARTO', maxZoom:20, subdomains:"abcd"});
+const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  {attribution:'&copy; OpenStreetMap contributors', maxZoom:19});
+const esri = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  {attribution:'Imagery &copy; Esri', maxZoom:19});
+
+/* Offline reference grid — drawn from scratch on every view change, no tiles needed. */
+const graticule = L.layerGroup();
+function niceStep(span){
+  const steps=[90,45,30,20,15,10,5,2,1,0.5,0.25,0.1,0.05,0.02,0.01,0.005,0.002,0.001];
+  for(const s of steps){ if(span/s <= 10) return s; }
+  return 0.001;
+}
+function gridLabel(v){ return (Math.abs(v)<1 ? v.toFixed(3) : v.toFixed(2)) + "\u00B0"; }
+function drawGraticule(){
+  graticule.clearLayers();
+  const b = map.getBounds(), color = getCSS("--line");
+  const lonStep = niceStep(b.getEast()-b.getWest());
+  const latStep = niceStep(b.getNorth()-b.getSouth());
+  for(let i=Math.floor(b.getWest()/lonStep); i<=Math.ceil(b.getEast()/lonStep); i++){
+    const lng=i*lonStep;
+    L.polyline([[b.getSouth(),lng],[b.getNorth(),lng]],{color,weight:1,opacity:.35,interactive:false}).addTo(graticule);
+    L.marker([b.getNorth(),lng],{interactive:false,keyboard:false,
+      icon:L.divIcon({className:"grat-lbl",html:gridLabel(lng),iconSize:null})}).addTo(graticule);
+  }
+  for(let j=Math.floor(b.getSouth()/latStep); j<=Math.ceil(b.getNorth()/latStep); j++){
+    const lat=j*latStep;
+    L.polyline([[lat,b.getWest()],[lat,b.getEast()]],{color,weight:1,opacity:.35,interactive:false}).addTo(graticule);
+    L.marker([lat,b.getWest()],{interactive:false,keyboard:false,
+      icon:L.divIcon({className:"grat-lbl",html:gridLabel(lat),iconSize:null})}).addTo(graticule);
+  }
+}
+
+const map = L.map("map", {center:[20,0], zoom:2, layers:[carto], worldCopyJump:true});
+graticule.on("add", drawGraticule);
+map.on("moveend zoomend", () => { if(map.hasLayer(graticule)) drawGraticule(); });
+L.control.layers(
+  {"Graticule (offline)":graticule, "Dark (Carto)":carto, "Light (Carto)":cartoLight, "Streets (OSM)":osm, "Satellite (Esri)":esri},
+  null, {position:"topright"}
+).addTo(map);
+
+let dataLayer = null;       // current L.geoJSON layer
+let featureLayers = [];     // per-feature sublayers for "zoom to"
+let legendCtl = null;
+
+/* ============================================================
+   1. FILE INTAKE
+   ============================================================ */
+const panel = document.getElementById("panel");
+const drop  = document.getElementById("drop");
+const fileInput = document.getElementById("file");
+
+document.getElementById("btn-open").onclick = () => fileInput.click();
+drop.onclick = () => fileInput.click();
+fileInput.onchange = e => { handleFiles(Array.from(e.target.files)); e.target.value = ""; };
+
+["dragenter","dragover"].forEach(ev =>
+  window.addEventListener(ev, e => { e.preventDefault(); drop && drop.classList.add("hot"); }));
+["dragleave","drop"].forEach(ev =>
+  window.addEventListener(ev, e => { e.preventDefault(); drop && drop.classList.remove("hot"); }));
+window.addEventListener("drop", e => {
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if(files && files.length) handleFiles(Array.from(files));
+});
+
+function readAs(file, mode){
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload  = () => res(r.result);
+    r.onerror = () => rej(r.error || new Error("read failed"));
+    mode === "text" ? r.readAsText(file) : r.readAsArrayBuffer(file);
+  });
+}
+
+const SHP_PARTS = ["shp","shx","dbf","prj","cpg"];
+const extOf  = n => (/\.([^.]+)$/.exec(n) || [,""])[1].toLowerCase();
+const baseOf = n => n.replace(/\.[^.]+$/, "");
+
+async function handleFiles(files){
+  if(!files.length) return;
+
+  // a) zipped shapefile
+  const zip = files.find(f => extOf(f.name) === "zip");
+  if(zip) return loadZip(zip);
+
+  // b) loose shapefile set (needs at least the .shp)
+  const shpFile = files.find(f => extOf(f.name) === "shp");
+  const anyPart = files.some(f => SHP_PARTS.includes(extOf(f.name)));
+  if(shpFile){
+    const base = baseOf(shpFile.name).toLowerCase();
+    const grp  = { base: baseOf(shpFile.name), shp: shpFile };
+    files.forEach(f => {
+      const e = extOf(f.name);
+      if(e !== "shp" && SHP_PARTS.includes(e) && baseOf(f.name).toLowerCase() === base) grp[e] = f;
+    });
+    return loadShapefile(grp, files.reduce((s,f) => s + f.size, 0));
+  }
+  if(anyPart){
+    return render({fileName: files.map(f=>f.name).join(", "), size: files.reduce((s,f)=>s+f.size,0), format:"shp",
+      result:{errors:[{msg:"A shapefile needs its .shp file. Drop the .shp together with its .dbf and .prj (or a .zip of the set)."}], warnings:[], infos:[]}});
+  }
+
+  // c) single text file (GeoJSON / KML)
+  const f = files[0];
+  try { process(f.name, f.size, String(await readAs(f, "text"))); }
+  catch(err){ render({fileName:f.name, size:f.size, format:"?",
+    result:{errors:[{msg:"Could not read file from disk."}], warnings:[], infos:[]}}); }
+}
+
+/* ---- shapefile loading (binary, multi-file, reprojected via .prj) ---- */
+let shpLoading = null;
+function ensureShp(){
+  if(typeof shp !== "undefined") return Promise.resolve();
+  if(shpLoading) return shpLoading;
+  const CDNS = [
+    "https://unpkg.com/shpjs@4.0.4/dist/shp.js",
+    "https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.js"
+  ];
+  shpLoading = new Promise((resolve, reject) => {
+    let i = 0;
+    (function next(){
+      if(typeof shp !== "undefined") return resolve();
+      if(i >= CDNS.length) return reject(new Error("shpjs failed to load"));
+      const s = document.createElement("script");
+      s.src = CDNS[i++];
+      s.onload  = () => typeof shp !== "undefined" ? resolve() : next();
+      s.onerror = next;
+      document.head.appendChild(s);
+    })();
+  });
+  return shpLoading;
+}
+
+async function loadZip(file){
+  const errors=[], warnings=[], infos=[];
+  try { await ensureShp(); }
+  catch(e){ return render({fileName:file.name, size:file.size, format:"shp",
+    result:{errors:[{msg:"Could not load the shapefile library (needs internet on first use)."}], warnings, infos}}); }
+  let gj;
+  try { gj = await shp(await readAs(file, "buf")); }
+  catch(e){ return render({fileName:file.name, size:file.size, format:"shp",
+    result:{errors:[{msg:"Failed to read shapefile from zip: " + (e.message||e)}], warnings, infos}}); }
+  const fcs = Array.isArray(gj) ? gj : [gj];
+  const fc = {type:"FeatureCollection", features:[]};
+  fcs.forEach(g => (g.features||[]).forEach(ft => fc.features.push(ft)));
+  if(fcs.length > 1) infos.push({msg:fcs.length + " layers found in zip — merged for display."});
+  infos.push({msg:"CRS handled from the zip's .prj (reprojected to WGS84 if projected)."});
+  finishShapefile({fileName:file.name, size:file.size, fc, errors, warnings, infos});
+}
+
+async function loadShapefile(grp, totalSize){
+  const errors=[], warnings=[], infos=[];
+  const label = grp.base + " (.shp set)";
+  try { await ensureShp(); }
+  catch(e){ return render({fileName:label, size:totalSize, format:"shp",
+    result:{errors:[{msg:"Could not load the shapefile library (needs internet on first use)."}], warnings, infos}}); }
+
+  if(!grp.dbf) warnings.push({msg:"No .dbf supplied — features will have no attributes."});
+  if(!grp.shx) infos.push({msg:"No .shx supplied — fine, it is only an index and not needed to read geometry."});
+
+  let prjText = null;
+  if(grp.prj){
+    prjText = String(await readAs(grp.prj, "text"));
+    const name = crsName(prjText), geo = isGeographic(prjText);
+    infos.push({msg:"CRS: " + (name || "unknown") + (geo ? " (geographic — already lat/lng)" : " (projected — reprojecting to WGS84)") + "."});
+  } else {
+    warnings.push({msg:"No .prj supplied — assuming coordinates are already WGS84 lng/lat. If the data is projected, shapes will plot in the wrong place."});
+  }
+
+  let fc;
+  try {
+    const geoms = shp.parseShp(await readAs(grp.shp, "buf"), prjText || undefined);
+    const props = grp.dbf ? shp.parseDbf(await readAs(grp.dbf, "buf")) : [];
+    fc = shp.combine([geoms, props]);
+  } catch(e){
+    return render({fileName:label, size:totalSize, format:"shp",
+      result:{errors:[{msg:"Failed to parse shapefile: " + (e.message||e)}], warnings, infos}});
+  }
+  finishShapefile({fileName:label, size:totalSize, fc, errors, warnings, infos});
+}
+
+function finishShapefile(d){
+  const {fc, errors, warnings, infos} = d;
+  const sample = firstCoord(fc);
+  const projected = sample && (Math.abs(sample[0]) > 180 || Math.abs(sample[1]) > 90);
+  let stats;
+  if(projected){
+    errors.push({msg:"Coordinates fall outside the lat/lng range — this looks like a projected shapefile that was not reprojected. Supply the matching .prj so Plumb can convert it to WGS84."});
+    stats = analyze(fc, [], [], {skipRange:true});   // count/measure only, no per-vertex spam
+    fc._undisplayable = true;
+  } else {
+    stats = analyze(fc, errors, warnings, {});
+  }
+  render({fileName:d.fileName, size:d.size, format:"shp", result:{errors, warnings, infos, fc, ...stats}});
+}
+
+function crsName(wkt){ const m = /\b(?:PROJCS|GEOGCS|PROJCRS|GEOGCRS|BOUNDCRS)\s*\[\s*"([^"]+)"/i.exec(wkt); return m ? m[1] : null; }
+function isGeographic(wkt){ return /^\s*(GEOGCS|GEOGCRS)\b/i.test(String(wkt).trim()); }
+function firstCoord(fc){
+  const dig = c => { while(Array.isArray(c) && Array.isArray(c[0])) c = c[0]; return (Array.isArray(c) && typeof c[0] === "number") ? c : null; };
+  for(const f of (fc.features||[])){
+    const g = f && f.geometry; if(!g) continue;
+    if(g.type === "GeometryCollection"){ for(const sg of (g.geometries||[])){ const r = dig(sg.coordinates); if(r) return r; } }
+    else { const r = dig(g.coordinates); if(r) return r; }
+  }
+  return null;
+}
+
+function detectFormat(name, text){
+  const lower = name.toLowerCase();
+  if(lower.endsWith(".kml")) return "kml";
+  if(lower.endsWith(".geojson")) return "geojson";
+  const t = text.trimStart();
+  if(t.startsWith("<")) return "kml";
+  if(t.startsWith("{") || t.startsWith("[")) return "geojson";
+  return "geojson";
+}
+
+function process(name, size, text){
+  const format = detectFormat(name, text);
+  const result = format === "kml" ? validateKML(text) : validateGeoJSON(text);
+  render({fileName:name, size, format, result});
+}
+
+/* ============================================================
+   2. GEOJSON VALIDATION  (RFC 7946)
+   ============================================================ */
+function validateGeoJSON(text){
+  const errors=[], warnings=[], infos=[];
+  let obj;
+  try { obj = JSON.parse(text); }
+  catch(e){ return {errors:[{msg:"Invalid JSON — file does not parse.", path:String(e.message)}], warnings, infos}; }
+
+  if(obj===null || typeof obj!=="object" || Array.isArray(obj))
+    return {errors:[{msg:"Top level must be a JSON object with a \"type\" member."}], warnings, infos};
+  if(!obj.type)
+    return {errors:[{msg:"Missing \"type\" member at top level."}], warnings, infos};
+
+  // Normalise to a FeatureCollection for analysis + display
+  let fc;
+  if(obj.type === "FeatureCollection"){
+    if(!Array.isArray(obj.features)){ errors.push({msg:'FeatureCollection has no "features" array.'}); return {errors,warnings,infos}; }
+    fc = obj;
+  } else if(obj.type === "Feature"){
+    fc = {type:"FeatureCollection", features:[obj]};
+    infos.push({msg:"Single Feature — wrapped for display."});
+  } else if(GEOM_TYPES.includes(obj.type)){
+    fc = {type:"FeatureCollection", features:[{type:"Feature", properties:{}, geometry:obj}]};
+    infos.push({msg:"Bare "+obj.type+" geometry — wrapped for display."});
+  } else {
+    return {errors:[{msg:'Unknown GeoJSON type: "'+obj.type+'".'}], warnings, infos};
+  }
+
+  // bbox sanity
+  if(obj.bbox && (!Array.isArray(obj.bbox) || (obj.bbox.length!==4 && obj.bbox.length!==6)))
+    warnings.push({msg:"bbox should have 4 or 6 numbers.", path:"bbox"});
+
+  // per-feature structural checks
+  fc.features.forEach((f,i) => {
+    const p = "features["+i+"]";
+    if(!f || f.type!=="Feature"){ errors.push({msg:'Member is not a Feature.', path:p}); return; }
+    if(!("geometry" in f)) errors.push({msg:'Feature has no "geometry" member.', path:p});
+    if(!("properties" in f)) warnings.push({msg:'Feature has no "properties" member (should be {} or null).', path:p});
+    if(f.geometry === null) infos.push({msg:"Feature has null geometry (allowed, nothing to draw).", path:p});
+  });
+
+  const stats = analyze(fc, errors, warnings);
+  return {errors, warnings, infos, fc, ...stats};
+}
+
+/* ============================================================
+   3. KML VALIDATION + conversion to GeoJSON
+   ============================================================ */
+function validateKML(text){
+  const errors=[], warnings=[], infos=[];
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  const perr = doc.querySelector("parsererror");
+  if(perr) return {errors:[{msg:"Malformed XML — file is not well-formed.", path:perr.textContent.split("\n")[0]}], warnings, infos};
+
+  const root = doc.documentElement;
+  if(!root || root.localName.toLowerCase()!=="kml")
+    warnings.push({msg:'Root element is <'+(root?root.localName:"?")+'>, expected <kml>.'});
+
+  const placemarks = Array.from(doc.getElementsByTagName("Placemark"));
+  if(placemarks.length===0)
+    warnings.push({msg:"No <Placemark> elements found — nothing to draw."});
+
+  const features = [];
+  placemarks.forEach((pm,i) => {
+    const name = textOf(pm, "name");
+    const desc = textOf(pm, "description");
+    const props = {}; if(name) props.name=name; if(desc) props.description=desc;
+    const geom = kmlGeometry(pm, "features["+i+"]", errors, warnings);
+    if(geom) features.push({type:"Feature", properties:props, geometry:geom});
+  });
+
+  const fc = {type:"FeatureCollection", features};
+  const stats = analyze(fc, errors, warnings);
+  return {errors, warnings, infos, fc, ...stats};
+}
+
+function textOf(parent, tag){
+  const el = parent.getElementsByTagName(tag)[0];
+  return el ? el.textContent.trim() : "";
+}
+
+// Parse a "lon,lat[,alt] lon,lat[,alt] ..." coordinate string into [[lon,lat],...]
+function parseCoords(str, path, errors){
+  if(!str){ errors.push({msg:"Empty <coordinates>.", path}); return []; }
+  const out = [];
+  str.trim().split(/\s+/).forEach(tok => {
+    const parts = tok.split(",").map(Number);
+    if(parts.length<2 || !isFinite(parts[0]) || !isFinite(parts[1]))
+      errors.push({msg:"Bad coordinate tuple: \""+tok+"\".", path});
+    else out.push([parts[0], parts[1]]);
+  });
+  return out;
+}
+
+function kmlGeometry(pm, path, errors, warnings){
+  // Look at first geometry-bearing child type; handle MultiGeometry by collecting.
+  const get = tag => Array.from(pm.getElementsByTagName(tag));
+  const points = get("Point"), lines = get("LineString"), polys = get("Polygon");
+  const isMulti = pm.getElementsByTagName("MultiGeometry").length>0;
+
+  const geoms = [];
+  points.forEach(el => {
+    const c = parseCoords(textOf(el,"coordinates"), path+"/Point", errors)[0];
+    if(c) geoms.push({type:"Point", coordinates:c});
+  });
+  lines.forEach(el => {
+    const c = parseCoords(textOf(el,"coordinates"), path+"/LineString", errors);
+    if(c.length) geoms.push({type:"LineString", coordinates:c});
+  });
+  polys.forEach(el => {
+    const rings = [];
+    const outer = el.getElementsByTagName("outerBoundaryIs")[0];
+    const inners = Array.from(el.getElementsByTagName("innerBoundaryIs"));
+    if(outer){ const lr=outer.getElementsByTagName("LinearRing")[0];
+      if(lr) rings.push(parseCoords(textOf(lr,"coordinates"), path+"/Polygon/outer", errors)); }
+    inners.forEach(ib => { const lr=ib.getElementsByTagName("LinearRing")[0];
+      if(lr) rings.push(parseCoords(textOf(lr,"coordinates"), path+"/Polygon/inner", errors)); });
+    if(rings.length) geoms.push({type:"Polygon", coordinates:rings});
+  });
+
+  if(geoms.length===0){ warnings.push({msg:"Placemark has no recognised geometry.", path}); return null; }
+  if(geoms.length===1 && !isMulti) return geoms[0];
+  return {type:"GeometryCollection", geometries:geoms};
+}
+
+/* ============================================================
+   4. GEOMETRY ANALYSIS  (shared by both formats)
+   counts, vertices, bounds, coordinate-range + ring checks
+   ============================================================ */
+function analyze(fc, errors, warnings, opts){
+  opts = opts || {};
+  const counts = {}; let vertices = 0;
+  let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+
+  const pos = (p, path) => {
+    if(!Array.isArray(p) || p.length<2 || !isFinite(p[0]) || !isFinite(p[1])){
+      errors.push({msg:"Invalid position (need [lng, lat]).", path}); return; }
+    const [x,y] = p; vertices++;
+    if(!opts.skipRange){
+      if(x<-180||x>180) errors.push({msg:"Longitude out of range: "+x, path});
+      if(y<-90||y>90)  errors.push({msg:"Latitude out of range: "+y, path});
+    }
+    if(x<minX)minX=x; if(x>maxX)maxX=x; if(y<minY)minY=y; if(y>maxY)maxY=y;
+  };
+  const ring = (r, path, isExterior) => {
+    if(!Array.isArray(r) || r.length<4){ errors.push({msg:"Polygon ring needs ≥4 positions.", path}); return; }
+    r.forEach((p,i)=>pos(p, path+"["+i+"]"));
+    const a=r[0], b=r[r.length-1];
+    if(!a||!b||a[0]!==b[0]||a[1]!==b[1]) errors.push({msg:"Polygon ring is not closed (first ≠ last).", path});
+    // right-hand rule advisory
+    const area = signedArea(r);
+    if(isExterior && area<0) warnings.push({msg:"Exterior ring is clockwise (RFC 7946 prefers counter-clockwise).", path});
+    if(!isExterior && area>0) warnings.push({msg:"Hole ring is counter-clockwise (RFC 7946 prefers clockwise).", path});
+  };
+  const geom = (g, path) => {
+    if(g===null) return;
+    if(!g || !g.type){ errors.push({msg:"Geometry has no type.", path}); return; }
+    counts[g.type] = (counts[g.type]||0)+1;
+    switch(g.type){
+      case "Point": pos(g.coordinates, path); break;
+      case "MultiPoint": (g.coordinates||[]).forEach((p,i)=>pos(p,path+"["+i+"]")); break;
+      case "LineString":
+        if((g.coordinates||[]).length<2) errors.push({msg:"LineString needs ≥2 positions.", path});
+        (g.coordinates||[]).forEach((p,i)=>pos(p,path+"["+i+"]")); break;
+      case "MultiLineString":
+        (g.coordinates||[]).forEach((ls,i)=>ls.forEach((p,j)=>pos(p,path+"["+i+"]["+j+"]"))); break;
+      case "Polygon":
+        (g.coordinates||[]).forEach((r,i)=>ring(r, path+"[ring"+i+"]", i===0)); break;
+      case "MultiPolygon":
+        (g.coordinates||[]).forEach((poly,i)=>poly.forEach((r,j)=>ring(r, path+"[poly"+i+"][ring"+j+"]", j===0))); break;
+      case "GeometryCollection":
+        (g.geometries||[]).forEach((sub,i)=>geom(sub, path+".geom["+i+"]")); break;
+      default: errors.push({msg:'Unknown geometry type "'+g.type+'".', path});
+    }
+  };
+
+  fc.features.forEach((f,i)=>{ if(f && f.geometry) geom(f.geometry, "features["+i+"].geometry"); });
+
+  const hasExtent = isFinite(minX);
+  return {
+    counts, vertices,
+    featureCount: fc.features.length,
+    bounds: hasExtent ? [minX,minY,maxX,maxY] : null,
+  };
+}
+function signedArea(ring){
+  let a=0; for(let i=0;i<ring.length-1;i++){ a += ring[i][0]*ring[i+1][1] - ring[i+1][0]*ring[i][1]; }
+  return a/2;
+}
+
+/* ============================================================
+   5. RENDER  — panel + map
+   ============================================================ */
+function render(d){
+  const r = d.result;
+  const ok = r.errors.length===0;
+  const warned = r.warnings.length>0;
+  const state = !ok ? "err" : warned ? "warn" : "ok";
+  const verdictText = !ok ? "INVALID" : warned ? "VALID · CHECK WARNINGS" : "VALID";
+
+  // ----- build panel -----
+  panel.innerHTML = "";
+
+  // file header card
+  const fmtBadge = d.format==="kml" ? "kml" : d.format==="geojson" ? "geojson" : d.format==="shp" ? "shp" : "";
+  const head = el(`
+    <div class="card">
+      <div class="fileline">
+        <div>
+          <div class="name">${esc(d.fileName)}</div>
+          <div class="meta">${fmtBytes(d.size)}</div>
+        </div>
+        <div class="filebtns">
+          <span class="badge ${fmtBadge}">${(d.format||"?").toUpperCase()}</span>
+          <button id="reload">Replace</button>
+        </div>
+      </div>
+    </div>`);
+  head.querySelector("#reload").onclick = () => fileInput.click();
+  panel.appendChild(head);
+
+  // verdict card
+  panel.appendChild(el(`
+    <div class="card">
+      <div class="verdict ${state}">
+        <span class="lamp"></span>
+        <div>
+          <div class="label">${verdictText}</div>
+          <div class="sub">${r.errors.length} error${plural(r.errors.length)} · ${r.warnings.length} warning${plural(r.warnings.length)}</div>
+        </div>
+      </div>
+    </div>`));
+
+  // readout card (only when we have geometry)
+  if(r.bounds || r.featureCount!=null){
+    const b = r.bounds;
+    panel.appendChild(el(`
+      <div class="card">
+        <div class="eyebrow">Readout</div>
+        <div class="body" style="padding:0">
+          <div class="readout">
+            <div class="cell"><div class="k">Features</div><div class="v">${r.featureCount ?? "—"}</div></div>
+            <div class="cell"><div class="k">Vertices</div><div class="v">${r.vertices ?? "—"}</div></div>
+            <div class="cell"><div class="k">SW corner</div><div class="v">${b?fmtLL(b[1],b[0]):"—"}</div></div>
+            <div class="cell"><div class="k">NE corner</div><div class="v">${b?fmtLL(b[3],b[2]):"—"}</div></div>
+            <div class="cell wide"><div class="k">Centre (lat, lng)</div><div class="v">${b?fmtLL((b[1]+b[3])/2,(b[0]+b[2])/2):"—"}</div></div>
+          </div>
+        </div>
+      </div>`));
+  }
+
+  // geometry breakdown
+  if(r.counts && Object.keys(r.counts).length){
+    const rows = Object.entries(r.counts).map(([t,n])=>{
+      const c = (STYLE[t]&&STYLE[t].c) || getCSS("--muted");
+      return `<div class="geomrow"><span class="swatch" style="background:${c}"></span>${t}<span class="gcount">${n}</span></div>`;
+    }).join("");
+    panel.appendChild(el(`<div class="card"><div class="eyebrow">Geometry</div><div class="body">${rows}</div></div>`));
+  }
+
+  // validation log
+  const issues = [
+    ...r.errors.map(x=>({...x,lvl:"err",tag:"ERROR"})),
+    ...r.warnings.map(x=>({...x,lvl:"warn",tag:"WARN"})),
+    ...(r.infos||[]).map(x=>({...x,lvl:"info",tag:"INFO"})),
+  ];
+  const logBody = issues.length
+    ? issues.slice(0,300).map(x=>`<div class="item ${x.lvl}"><span class="tag">${x.tag}</span><span><span class="msg">${esc(x.msg)}</span>${x.path?` <span class="path">@ ${esc(x.path)}</span>`:""}</span></div>`).join("")
+      + (issues.length>300?`<div class="more">… ${issues.length-300} more</div>`:"")
+    : `<div class="clean">No issues found.</div>`;
+  panel.appendChild(el(`<div class="card"><div class="eyebrow">Validation log</div><div class="log">${logBody}</div></div>`));
+
+  // ----- draw on map -----
+  if(r.fc && r.fc._undisplayable){ clearMap(); }
+  else { drawFeatures(r.fc); }
+
+  // feature list
+  if(r.fc && r.fc.features.length && !r.fc._undisplayable){
+    const items = r.fc.features.slice(0,2000).map((f,i)=>{
+      const t = f.geometry ? f.geometry.type : "null";
+      const c = (STYLE[t]&&STYLE[t].c) || getCSS("--muted");
+      const nm = (f.properties && (f.properties.name||f.properties.Name||f.properties.title)) || "";
+      return `<div class="feat" data-i="${i}"><span class="swatch" style="background:${c}"></span><span class="idx">#${i}</span><span class="ftype">${t}</span><span class="fname">${esc(nm)}</span></div>`;
+    }).join("");
+    const more = r.fc.features.length>2000 ? `<div class="more">… ${r.fc.features.length-2000} more not listed</div>`:"";
+    const card = el(`<div class="card"><div class="eyebrow">Features</div><div class="feats">${items}${more}</div></div>`);
+    card.querySelectorAll(".feat").forEach(node=>{
+      node.onclick = () => zoomToFeature(parseInt(node.dataset.i,10));
+    });
+    panel.appendChild(card);
+  }
+}
+
+/* ---- map drawing ---- */
+function clearMap(){
+  if(dataLayer){ map.removeLayer(dataLayer); dataLayer = null; }
+  featureLayers = [];
+  if(legendCtl){ map.removeControl(legendCtl); legendCtl = null; }
+}
+function drawFeatures(fc){
+  clearMap();
+  if(!fc || !fc.features.length) return;
+
+  let featureIndex = 0;
+  dataLayer = L.geoJSON(fc, {
+    style: f => {
+      const t = f.geometry && f.geometry.type;
+      const c = (STYLE[t]&&STYLE[t].c) || getCSS("--muted");
+      return {color:c, weight:2.5, opacity:.95, fillColor:c, fillOpacity:.12};
+    },
+    pointToLayer: (f, latlng) => L.circleMarker(latlng,
+      {radius:6, color:STYLE.Point.c, weight:2, fillColor:STYLE.Point.c, fillOpacity:.55}),
+    onEachFeature: (f, layer) => {
+      const idx = featureIndex++;
+      featureLayers[idx] = layer;
+      layer.bindPopup(popupHTML(f, idx));
+    }
+  }).addTo(map);
+
+  try{ map.fitBounds(dataLayer.getBounds(), {padding:[30,30], maxZoom:17}); }catch(e){}
+
+  // legend
+  const present = new Set();
+  fc.features.forEach(f=>{ if(f.geometry) present.add(f.geometry.type.replace(/^Multi/,"")); });
+  if(present.size){
+    legendCtl = L.control({position:"bottomleft"});
+    legendCtl.onAdd = () => {
+      const div = L.DomUtil.create("div","legend");
+      const map2 = {Point:["Point / MultiPoint", STYLE.Point.c],
+                    LineString:["Line", STYLE.LineString.c],
+                    Polygon:["Polygon", STYLE.Polygon.c]};
+      div.innerHTML = Array.from(present).filter(k=>map2[k]).map(k=>
+        `<div class="row"><span class="swatch" style="background:${map2[k][1]}"></span>${map2[k][0]}</div>`).join("");
+      return div;
+    };
+    legendCtl.addTo(map);
+  }
+}
+
+function popupHTML(f, idx){
+  const t = f.geometry ? f.geometry.type : "null geometry";
+  const props = f.properties || {};
+  const rows = Object.keys(props).length
+    ? `<div class="popup-kv">` + Object.entries(props).slice(0,20).map(([k,v])=>
+        `<span class="pk">${esc(k)}</span><span class="pv">${esc(String(v)).slice(0,160)}</span>`).join("") + `</div>`
+    : `<div style="color:var(--muted)">no properties</div>`;
+  return `<div class="popup-h">Feature #${idx} · ${t}</div>${rows}`;
+}
+
+function zoomToFeature(i){
+  const layer = featureLayers[i]; if(!layer) return;
+  if(layer.getBounds && layer.getBounds().isValid()) map.fitBounds(layer.getBounds(), {padding:[60,60], maxZoom:18});
+  else if(layer.getLatLng) map.setView(layer.getLatLng(), 16);
+  layer.openPopup();
+}
+
+/* ============================================================
+   6. HELPERS
+   ============================================================ */
+function el(html){ const t=document.createElement("template"); t.innerHTML=html.trim(); return t.content.firstChild; }
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function plural(n){ return n===1?"":"s"; }
+function fmtBytes(b){ if(b==null)return"—"; if(b<1024)return b+" B"; if(b<1048576)return (b/1024).toFixed(1)+" KB"; return (b/1048576).toFixed(1)+" MB"; }
+function fmtLL(lat,lng){ return `${lat.toFixed(5)}, ${lng.toFixed(5)}`; }
+
+/* ============================================================
+   7. SAMPLES
+   ============================================================ */
+document.getElementById("btn-geojson").onclick = () => {
+  const sample = {
+    type:"FeatureCollection",
+    features:[
+      {type:"Feature", properties:{name:"Trafalgar Square", kind:"point"},
+       geometry:{type:"Point", coordinates:[-0.1281,51.5080]}},
+      {type:"Feature", properties:{name:"Thames stretch", kind:"line"},
+       geometry:{type:"LineString", coordinates:[[-0.1246,51.5007],[-0.1195,51.5033],[-0.1132,51.5072],[-0.1010,51.5074]]}},
+      {type:"Feature", properties:{name:"Hyde Park (approx)", kind:"polygon"},
+       geometry:{type:"Polygon", coordinates:[[[-0.1755,51.5074],[-0.1510,51.5074],[-0.1510,51.5026],[-0.1755,51.5026],[-0.1755,51.5074]]]}}
+    ]
+  };
+  process("sample.geojson", JSON.stringify(sample).length, JSON.stringify(sample));
+};
+
+document.getElementById("btn-kml").onclick = () => {
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+  <Placemark><name>Greenwich Observatory</name>
+    <Point><coordinates>-0.0014,51.4769,0</coordinates></Point></Placemark>
+  <Placemark><name>Route</name>
+    <LineString><coordinates>-0.0014,51.4769,0 0.0090,51.4810,0 0.0250,51.4900,0</coordinates></LineString></Placemark>
+  <Placemark><name>Block</name>
+    <Polygon><outerBoundaryIs><LinearRing><coordinates>
+      -0.010,51.470,0 0.010,51.470,0 0.010,51.480,0 -0.010,51.480,0 -0.010,51.470,0
+    </coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+</Document></kml>`;
+  process("sample.kml", kml.length, kml);
+};
+} /* end initPlumb */
+</script>
+</body>
+</html>
